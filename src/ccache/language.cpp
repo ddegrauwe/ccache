@@ -71,6 +71,23 @@ const struct
   {".TCC",  "c++-header"              },
   {".cu",   "cu"                      }, // Special case in language_for_file: "cuda" for Clang
   {".hip",  "hip"                     },
+  // Fortran (GCC language names):
+  {".f",    "f77"                     },
+  {".for",  "f77"                     },
+  {".ftn",  "f77"                     },
+  {".F",    "f77-cpp-input"           },
+  {".FOR",  "f77-cpp-input"           },
+  {".fpp",  "f77-cpp-input"           },
+  {".FPP",  "f77-cpp-input"           },
+  {".FTN",  "f77-cpp-input"           },
+  {".f90",  "f95"                     },
+  {".f95",  "f95"                     },
+  {".f03",  "f95"                     },
+  {".f08",  "f95"                     },
+  {".F90",  "f95-cpp-input"           },
+  {".F95",  "f95-cpp-input"           },
+  {".F03",  "f95-cpp-input"           },
+  {".F08",  "f95-cpp-input"           },
   {nullptr, nullptr                   },
 };
 
@@ -100,6 +117,13 @@ const struct
   {"assembler-with-cpp",       {.preprocessed = false}},
   {"assembler",                {.preprocessed = true} },
   {"ir",                       {.preprocessed = true} }, // Clang ThinLTO
+  // Fortran sources without preprocessing are hashed as is. Note that GFortran
+  // refuses -E without -cpp, so -cpp/-fpp makes ccache preprocess them anyway
+  // (see argprocessing).
+  {"f77",                      {.preprocessed = true} },
+  {"f77-cpp-input",            {.preprocessed = false}},
+  {"f95",                      {.preprocessed = true} },
+  {"f95-cpp-input",            {.preprocessed = false}},
   {nullptr,                    {}                     },
 };
 

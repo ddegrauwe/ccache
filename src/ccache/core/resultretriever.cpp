@@ -23,6 +23,7 @@
 #include <ccache/core/common.hpp>
 #include <ccache/core/exceptions.hpp>
 #include <ccache/depfile.hpp>
+#include <ccache/fortran.hpp>
 #include <ccache/util/direntry.hpp>
 #include <ccache/util/expected.hpp>
 #include <ccache/util/fd.hpp>
@@ -75,6 +76,12 @@ ResultRetriever::on_embedded_file(uint8_t file_number,
       STDOUT_FILENO);
   } else if (file_type == FileType::stderr_output) {
     core::send_to_console(m_ctx, util::to_string_view(data), STDERR_FILENO);
+  } else if (file_type == FileType::fortran_module_list) {
+    m_fortran_module_names =
+      result::parse_fortran_module_list(util::to_string_view(data));
+    m_next_fortran_module = 0;
+  } else if (file_type == FileType::fortran_module) {
+    write_fortran_module(data);
   } else {
     const auto dest_path = get_dest_path(file_type);
     if (dest_path.empty()) {
@@ -220,6 +227,11 @@ ResultRetriever::get_dest_path(FileType file_type) const
 
   case FileType::sarif:
     return m_ctx.args_info.output_sarif;
+
+  case FileType::fortran_module_list:
+  case FileType::fortran_module:
+    // Handled in on_embedded_file; never stored as raw files.
+    return {};
   }
 
   return {};
@@ -255,6 +267,35 @@ ResultRetriever::write_dependency_file(const fs::path& path,
   }
 
   write_data(str_data.data() + start_pos, str_data.length() - start_pos);
+}
+
+void
+ResultRetriever::write_fortran_module(std::span<const uint8_t> data)
+{
+  if (m_next_fortran_module >= m_fortran_module_names.size()) {
+    throw core::Error("Fortran module entry without name");
+  }
+  const auto& name = m_fortran_module_names[m_next_fortran_module++];
+  const fs::path& dir = m_ctx.args_info.fortran_module_dir;
+  const fs::path dest_path =
+    dir.empty() || dir == "." ? fs::path(name) : dir / name;
+
+  // Like GFortran, leave an existing module file with equivalent content
+  // untouched to avoid recompilation cascades in build systems that compare
+  // timestamps.
+  if (DirEntry(dest_path).size() == data.size()) {
+    const auto existing = util::read_file<util::Bytes>(dest_path);
+    if (existing
+        && fortran::module_data_equivalent({existing->data(), existing->size()},
+                                           data)) {
+      LOG("Fortran module file {} is up to date, not writing", dest_path);
+      return;
+    }
+  }
+
+  LOG("Writing to {}", dest_path);
+  util::throw_on_error<WriteError>(util::write_file(dest_path, data),
+                                   FMT("Failed to write to {}: ", dest_path));
 }
 
 } // namespace core

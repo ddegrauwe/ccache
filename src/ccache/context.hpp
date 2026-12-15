@@ -21,6 +21,7 @@
 #include <ccache/argsinfo.hpp>
 #include <ccache/config.hpp>
 #include <ccache/core/manifest.hpp>
+#include <ccache/fortran.hpp>
 #include <ccache/hash.hpp>
 #include <ccache/storage/storage.hpp>
 #include <ccache/util/args.hpp>
@@ -69,6 +70,11 @@ public:
 
   // Files included by the preprocessor and their hashes.
   std::unordered_map<std::string, Hash::Digest> included_files;
+
+  // Result of scanning Fortran source code for modules and INCLUDE lines. Set
+  // when the result key has been computed by preprocessing (or hashing) the
+  // source.
+  std::optional<fortran::ScanResult> fortran_scan_result;
 
   // Have we tried and failed to get colored diagnostics?
   bool diagnostics_color_failed = false;

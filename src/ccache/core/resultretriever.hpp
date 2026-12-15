@@ -26,6 +26,8 @@
 #include <filesystem>
 #include <optional>
 #include <span>
+#include <string>
+#include <vector>
 
 class Context;
 
@@ -56,10 +58,17 @@ private:
   const Context& m_ctx;
   std::optional<Hash::Digest> m_result_key;
 
+  // Names from the fortran_module_list entry and index of the next
+  // fortran_module entry.
+  std::vector<std::string> m_fortran_module_names;
+  size_t m_next_fortran_module = 0;
+
   std::filesystem::path get_dest_path(result::FileType file_type) const;
 
   void write_dependency_file(const std::filesystem::path& path,
                              std::span<const uint8_t> data);
+
+  void write_fortran_module(std::span<const uint8_t> data);
 };
 
 } // namespace core

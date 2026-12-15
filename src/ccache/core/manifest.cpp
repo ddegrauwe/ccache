@@ -22,6 +22,7 @@
 #include <ccache/core/cacheentrydatareader.hpp>
 #include <ccache/core/cacheentrydatawriter.hpp>
 #include <ccache/core/exceptions.hpp>
+#include <ccache/fortran.hpp>
 #include <ccache/hash.hpp>
 #include <ccache/hashutil.hpp>
 #include <ccache/util/format.hpp>
@@ -433,7 +434,9 @@ Manifest::result_matches(
 
     auto hashed_files_iter = hashed_files.find(path);
     if (hashed_files_iter == hashed_files.end()) {
-      auto actual_digest = hash_source_code_file(ctx, path, fs.size);
+      auto actual_digest = fortran::is_module_file(path)
+                             ? fortran::hash_module_file(path)
+                             : hash_source_code_file(ctx, path, fs.size);
       if (!actual_digest) {
         LOG("Failed hashing {}", path);
         return false;

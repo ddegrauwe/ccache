@@ -40,6 +40,7 @@
 #include <ccache/core/types.hpp>
 #include <ccache/depfile.hpp>
 #include <ccache/execute.hpp>
+#include <ccache/fortran.hpp>
 #include <ccache/hash.hpp>
 #include <ccache/hashutil.hpp>
 #include <ccache/signalhandler.hpp>
@@ -342,7 +343,8 @@ do_guess_compiler(const fs::path& path)
   } else if (name.find("clang") != std::string_view::npos) {
     return CompilerType::clang;
   } else if (name.find("gcc") != std::string_view::npos
-             || name.find("g++") != std::string_view::npos) {
+             || name.find("g++") != std::string_view::npos
+             || name.find("gfortran") != std::string_view::npos) {
     return CompilerType::gcc;
   } else if (name.find("nvcc") != std::string_view::npos) {
     return CompilerType::nvcc;
@@ -767,6 +769,153 @@ do_process_preprocessed_data(Context& ctx, Hash& hash, util::Bytes&& data)
   return {};
 }
 
+// Hash a file that a Fortran compilation depends on but which is not visible in
+// the preprocessor output (a module file or a file included by a Fortran
+// INCLUDE line) and remember it in ctx.included_files for the direct mode.
+static tl::expected<void, Failure>
+remember_fortran_dependency(Context& ctx,
+                            Hash& hash,
+                            const fs::path& path,
+                            bool is_module)
+{
+  util::PathString path_str(path);
+  if (ctx.included_files.contains(path_str)) {
+    return {};
+  }
+
+  const auto digest = is_module ? fortran::hash_module_file(path)
+                                : hash_source_code_file(ctx, path);
+  if (!digest) {
+    return tl::unexpected(Statistic::bad_input_file);
+  }
+  LOG("Fortran {} dependency: {}", is_module ? "module" : "include", path);
+
+  hash.hash_delimiter(is_module ? "fortran_module" : "fortran_include");
+  hash.hash(path);
+  hash.hash(util::format_base16(*digest));
+  ctx.included_files.emplace(path_str, *digest);
+  return {};
+}
+
+static fs::path
+join_dir(const fs::path& dir, std::string_view name)
+{
+  return dir.empty() || dir == "." ? fs::path(name) : dir / name;
+}
+
+// Directories searched for Fortran module files, in the order the compilers
+// search them. All existing candidates are hashed since the exact search order
+// differs between compilers.
+static std::vector<fs::path>
+fortran_module_search_dirs(const Context& ctx)
+{
+  std::vector<fs::path> dirs;
+  const auto add = [&](const fs::path& dir) {
+    if (std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) {
+      dirs.push_back(dir);
+    }
+  };
+  add(ctx.args_info.fortran_module_dir.empty()
+        ? fs::path(".")
+        : ctx.args_info.fortran_module_dir);
+  for (const auto& dir : ctx.args_info.fortran_include_dirs) {
+    add(dir.empty() ? fs::path(".") : dir);
+  }
+  add(".");
+  return dirs;
+}
+
+// Find and hash files that a Fortran compilation depends on: module files
+// referenced by USE and SUBMODULE statements and files included by INCLUDE
+// lines. Requires ctx.fortran_scan_result to be set.
+static tl::expected<void, Failure>
+hash_fortran_dependencies(Context& ctx, Hash& hash)
+{
+  ASSERT(ctx.fortran_scan_result);
+  const auto& scan_result = *ctx.fortran_scan_result;
+  const auto module_dirs = fortran_module_search_dirs(ctx);
+
+  // Hash the names of modules to be produced so that they are part of the
+  // result key (they also are in the hashed source code, but be explicit).
+  for (const auto& module : scan_result.defined_modules) {
+    hash.hash_delimiter("fortran_defines");
+    hash.hash(module);
+  }
+
+  for (const auto& module : scan_result.used_modules) {
+    bool found = false;
+    for (const auto& dir : module_dirs) {
+      const auto path = join_dir(dir, module + ".mod");
+      if (DirEntry(path).is_regular_file()) {
+        TRY(remember_fortran_dependency(ctx, hash, path, true));
+        found = true;
+      }
+    }
+    if (!found) {
+      if (fortran::is_intrinsic_module(module)) {
+        LOG("Assuming that Fortran module {} is provided by the compiler",
+            module);
+        hash.hash_delimiter("fortran_intrinsic_module");
+        hash.hash(module);
+      } else {
+        LOG("Could not find Fortran module {} in {}",
+            module,
+            util::join(module_dirs, ", "));
+        return tl::unexpected(Statistic::could_not_find_fortran_dependency);
+      }
+    }
+  }
+
+  for (const auto& submodule : scan_result.submodules) {
+    bool found = false;
+    for (const auto& name : fortran::submodule_input_files(submodule)) {
+      for (const auto& dir : module_dirs) {
+        const auto path = join_dir(dir, name);
+        if (DirEntry(path).is_regular_file()) {
+          TRY(remember_fortran_dependency(ctx, hash, path, true));
+          found = true;
+        }
+      }
+    }
+    if (!found) {
+      LOG("Could not find module files for ancestor of Fortran submodule {}",
+          submodule.name);
+      return tl::unexpected(Statistic::could_not_find_fortran_dependency);
+    }
+  }
+
+  for (const auto& include : scan_result.includes) {
+    const fs::path name = include.name;
+    std::vector<fs::path> candidates;
+    if (name.is_absolute()) {
+      candidates.push_back(name);
+    } else {
+      // The directory of the file containing the INCLUDE line is searched
+      // first, then the -I directories.
+      const fs::path from = include.from_file.empty()
+                              ? ctx.args_info.input_file
+                              : fs::path(include.from_file);
+      candidates.push_back(join_dir(from.parent_path(), include.name));
+      for (const auto& dir : ctx.args_info.fortran_include_dirs) {
+        candidates.push_back(join_dir(dir, include.name));
+      }
+    }
+    bool found = false;
+    for (const auto& path : candidates) {
+      if (DirEntry(path).is_regular_file()) {
+        TRY(remember_fortran_dependency(ctx, hash, path, false));
+        found = true;
+      }
+    }
+    if (!found) {
+      LOG("Could not find Fortran include file {}", include.name);
+      return tl::unexpected(Statistic::could_not_find_fortran_dependency);
+    }
+  }
+
+  return {};
+}
+
 // This function hashes preprocessed data. While doing this, it also does these
 // things:
 //
@@ -776,8 +925,17 @@ do_process_preprocessed_data(Context& ctx, Hash& hash, util::Bytes&& data)
 static tl::expected<void, Failure>
 process_preprocessed_data(Context& ctx, Hash& hash, util::Bytes&& data)
 {
+  if (ctx.args_info.input_is_fortran) {
+    ctx.fortran_scan_result = fortran::scan(util::to_string_view(data),
+                                            ctx.args_info.fortran_fixed_form);
+  }
+
   if (!data.empty()) {
     TRY(do_process_preprocessed_data(ctx, hash, std::move(data)));
+  }
+
+  if (ctx.args_info.input_is_fortran) {
+    TRY(hash_fortran_dependencies(ctx, hash));
   }
 
   // Explicitly check the .gch/.pch/.pth file as Clang does not include any
@@ -1187,6 +1345,40 @@ write_result(Context& ctx,
                               ctx.args_info.output_sarif)) {
     LOG("Sarif file {} missing", ctx.args_info.output_sarif);
     return tl::unexpected(Statistic::compiler_produced_no_output);
+  }
+
+  // Must outlive serializer.serialize().
+  std::string fortran_module_list;
+  if (ctx.args_info.input_is_fortran) {
+    if (!ctx.fortran_scan_result) {
+      LOG("{}", "Fortran source was not scanned, not storing the result");
+      return tl::unexpected(Statistic::internal_error);
+    }
+    std::vector<fs::path> module_paths;
+    for (const auto& [name, required] :
+         fortran::output_module_files(*ctx.fortran_scan_result)) {
+      const auto path = join_dir(ctx.args_info.fortran_module_dir, name);
+      if (DirEntry(path).is_regular_file()) {
+        fortran_module_list += name;
+        fortran_module_list += '\n';
+        module_paths.push_back(path);
+      } else if (required) {
+        LOG("Fortran module file {} missing", path);
+        return tl::unexpected(Statistic::compiler_produced_no_output);
+      }
+    }
+    if (!module_paths.empty()) {
+      // The list must precede the module files, see ResultRetriever.
+      serializer.add_data(core::result::FileType::fortran_module_list,
+                          util::to_span(fortran_module_list));
+      for (const auto& path : module_paths) {
+        if (!serializer.add_file(core::result::FileType::fortran_module,
+                                 path)) {
+          LOG("Fortran module file {} missing", path);
+          return tl::unexpected(Statistic::compiler_produced_no_output);
+        }
+      }
+    }
   }
 
   core::CacheEntry::Header header(ctx.config, core::CacheEntryType::result);

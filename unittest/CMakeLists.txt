@@ -15,6 +15,7 @@ set(
   test_core_statisticscounters.cpp
   test_core_statslog.cpp
   test_depfile.cpp
+  test_fortran.cpp
   test_hash.cpp
   test_hashutil.cpp
   test_storage_local_statsfile.cpp

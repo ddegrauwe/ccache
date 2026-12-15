@@ -23,6 +23,7 @@
 #include <ccache/context.hpp>
 #include <ccache/core/common.hpp>
 #include <ccache/depfile.hpp>
+#include <ccache/fortran.hpp>
 #include <ccache/language.hpp>
 #include <ccache/util/args.hpp>
 #include <ccache/util/assertions.hpp>
@@ -1903,6 +1904,81 @@ get_default_pch_file_extension(const Config& config)
   return config.is_compiler_group_msvc() ? ".pch" : ".gch";
 }
 
+// Extract information needed for handling Fortran modules and INCLUDE lines
+// from the (already rewritten) compiler arguments.
+tl::expected<void, Statistic>
+process_fortran_args(Context& ctx, ArgsInfo& args_info, const util::Args& args)
+{
+  args_info.input_is_fortran = true;
+  args_info.fortran_fixed_form =
+    fortran::is_fixed_form_language(args_info.actual_language);
+
+  // GFortran refuses -E without -cpp, so only preprocess when the language
+  // implies it (e.g. .F90) or when explicitly requested.
+  bool preprocess = fortran::is_cpp_fortran_language(args_info.actual_language);
+
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string_view arg = args[i];
+    const auto take_value = [&](std::string_view option)
+      -> tl::expected<std::optional<std::string>, Statistic> {
+      if (arg == option) {
+        if (i + 1 >= args.size()) {
+          LOG("Missing argument to {}", arg);
+          return tl::unexpected(Statistic::bad_compiler_arguments);
+        }
+        return args[++i];
+      }
+      return std::nullopt;
+    };
+
+    if (arg == "-cpp" || arg == "-fpp") {
+      preprocess = true;
+    } else if (arg == "-nocpp" || arg == "-nofpp") {
+      preprocess = false;
+    } else if (arg == "-ffixed-form" || arg == "-fixed") {
+      args_info.fortran_fixed_form = true;
+    } else if (arg == "-ffree-form" || arg == "-free") {
+      args_info.fortran_fixed_form = false;
+    } else if (arg == "-I" || arg == "-J" || arg == "-module") {
+      auto value = take_value(arg);
+      if (!value) {
+        return tl::unexpected(value.error());
+      }
+      if (arg == "-I") {
+        args_info.fortran_include_dirs.emplace_back(**value);
+      } else {
+        args_info.fortran_module_dir = **value;
+      }
+    } else if (arg.starts_with("-I")) {
+      args_info.fortran_include_dirs.emplace_back(arg.substr(2));
+    } else if (arg.starts_with("-J")) {
+      args_info.fortran_module_dir = arg.substr(2);
+    }
+  }
+
+  args_info.preprocess_input_file = preprocess;
+
+  if (!args_info.fortran_module_dir.empty()
+      && !fs::is_directory(args_info.fortran_module_dir)) {
+    LOG("Fortran module directory {} does not exist",
+        args_info.fortran_module_dir);
+    return tl::unexpected(Statistic::bad_compiler_arguments);
+  }
+
+  if (ctx.config.depend_mode()) {
+    LOG("{}", "Depend mode is not supported for Fortran, disabling it");
+    ctx.config.set_depend_mode(false);
+  }
+
+  LOG("Fortran source: {} form, {}preprocessing, module directory {}",
+      args_info.fortran_fixed_form ? "fixed" : "free",
+      preprocess ? "" : "no ",
+      args_info.fortran_module_dir.empty() ? fs::path(".")
+                                           : args_info.fortran_module_dir);
+
+  return {};
+}
+
 } // namespace
 
 tl::expected<ProcessArgsResult, core::Statistic>
@@ -2183,6 +2259,14 @@ try {
   }
 
   args_info.preprocess_input_file = !language_info->preprocessed;
+
+  if (fortran::is_fortran_language(args_info.actual_language)) {
+    auto result =
+      process_fortran_args(ctx, args_info, state.get_compiler_args());
+    if (!result) {
+      return tl::unexpected(result.error());
+    }
+  }
 
   if (args_info.seen_split_dwarf) {
     if (util::is_dev_null_path(args_info.output_obj)) {

@@ -19,8 +19,10 @@
 #include "resultinspector.hpp"
 
 #include <ccache/context.hpp>
+#include <ccache/util/conversion.hpp>
 #include <ccache/util/format.hpp>
 #include <ccache/util/logging.hpp>
+#include <ccache/util/string.hpp>
 
 namespace core {
 
@@ -46,6 +48,12 @@ ResultInspector::on_embedded_file(uint8_t file_number,
         file_number,
         result::file_type_to_string(file_type),
         data.size());
+  if (file_type == result::FileType::fortran_module_list) {
+    for (const auto name :
+         util::split_into_views(util::to_string_view(data), "\n")) {
+      PRINT(m_stream, "  Fortran module file: {}\n", name);
+    }
+  }
 }
 
 void

@@ -1,5 +1,15 @@
 = Ccache news
 
+== Unreleased
+
+=== New features
+
+- Added support for Fortran (GFortran and Intel Fortran). Module files read by
+  `USE` and `SUBMODULE` statements and files read by Fortran `INCLUDE` lines
+  are included in the hash, and module files written by a compilation (`.mod`
+  and `.smod`) are cached and restored together with the object file. See the
+  "`Fortran`" section in the manual.
+
 == Ccache 4.14.4
 
 Release date: 2026-11-30

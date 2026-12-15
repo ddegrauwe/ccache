@@ -84,6 +84,7 @@ constexpr CompOpt compopts[] = {
   {"-Fp",                     AFFECTS_CPP | TAKES_CONCAT_ARG | TAKES_PATH            }, // msvc
   {"-G",                      TAKES_ARG                                              },
   {"-I",                      AFFECTS_CPP | TAKES_ARG | TAKES_CONCAT_ARG | TAKES_PATH},
+  {"-J",                      TAKES_ARG | TAKES_CONCAT_ARG | TAKES_PATH              }, // gfortran
   {"-L",                      TAKES_ARG                                              },
   {"-M",                      TOO_HARD                                               },
   {"-MF",                     TAKES_ARG                                              },
@@ -162,6 +163,7 @@ constexpr CompOpt compopts[] = {
    AFFECTS_CPP | TAKES_ARG | TAKES_CONCAT_ARG | TAKES_PATH                           },
   {"-ldir",                   AFFECTS_CPP | TAKES_ARG                                }, // nvcc
   {"-link",                   TOO_HARD                                               }, // msvc
+  {"-module",                 TAKES_ARG | TAKES_PATH                                 }, // Intel Fortran
   {"-nolibc",                 AFFECTS_COMP                                           },
   {"-nostdinc",               AFFECTS_CPP                                            },
   {"-nostdinc++",             AFFECTS_CPP                                            },

@@ -26,6 +26,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace core {
 
@@ -51,6 +52,8 @@ public:
 private:
   std::filesystem::path m_output_directory;
   std::optional<GetRawFilePathFunction> m_get_raw_file_path;
+  std::vector<std::string> m_fortran_module_names;
+  size_t m_next_fortran_module = 0;
 };
 
 } // namespace core

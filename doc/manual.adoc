@@ -1653,6 +1653,10 @@ The compiler was called for preprocessing, not compiling.
 | Ccache disabled |
 Ccache was disabled by a `ccache:disable` string in the source code file.
 
+| Could not find Fortran module/include file |
+A Fortran module file read by a `USE` or `SUBMODULE` statement, or a file read
+by a Fortran `INCLUDE` line, could not be found. See _<<Fortran>>_.
+
 | Could not use modules |
 Preconditions for using <<C++ modules>> were not fulfilled.
 
@@ -2054,6 +2058,51 @@ as `/interface`, `/ifcOutput`, `/reference` and `/headerUnit`) are counted as
 "`Unsupported compiler option`".
 Without `/reference`, MSVC resolves an import to an IFC file in the current
 directory, so ccache hashes all `.ifc` files there.
+
+
+== Fortran
+
+Ccache supports compiling Fortran with GFortran and Intel Fortran (`ifort` and
+`ifx`). Source files with the extensions `.f`, `.for`, `.ftn` (fixed form),
+`.f90`, `.f95`, `.f03` and `.f08` (free form) are hashed as they are, unless
+`-cpp` or `-fpp` is given. The upper case variants (`.F`, `.FOR`, `.FPP`,
+`.FTN`, `.F90`, `.F95`, `.F03` and `.F08`) are run through the preprocessor.
+`-ffixed-form`/`-fixed` and `-ffree-form`/`-free` override the source form.
+
+Fortran compilations read and write files that the preprocessor output doesn't
+mention, so ccache scans the (preprocessed) source code for them:
+
+* *Module files read*: For each `USE` statement, ccache hashes `<name>.mod` in
+  the module directory, the `-I` directories and the current directory. All
+  existing candidates are hashed since the search order differs between
+  compilers. For a `SUBMODULE (<ancestor>[:<parent>])` statement, the module
+  files of the ancestor and parent are hashed. The module files are also
+  recorded in the manifest, so that the <<The direct mode,direct mode>> detects
+  changes. Modules marked `INTRINSIC` and well-known compiler-provided modules
+  (e.g. `iso_c_binding`, `iso_fortran_env`, `omp_lib`, `ieee_arithmetic`) need
+  not exist. Other modules that can't be found make the compilation count as
+  "`Could not find Fortran module/include file`", in which case ccache falls
+  back to running the compiler. This includes modules that are only found via
+  search paths built into a compiler wrapper (such as `mpi.mod` with
+  `mpif90`). Pass such directories with `-I` to make the compilation cacheable.
+* *Fortran `INCLUDE` files*: These are looked up in the directory of the
+  including file and in the `-I` directories, then hashed and recorded in the
+  manifest just like files included by `#include`.
+* *Module files written*: Module files for the `MODULE` and `SUBMODULE`
+  statements in the source (`<module>.mod`, `<module>.smod` and
+  `<ancestor>@<submodule>.smod`) are stored in the cache together with the
+  object file. On a cache hit, they are written to the module directory given by
+  `-J<dir>` (GFortran) or `-module <dir>` (Intel), or to the current directory
+  by default. Like GFortran itself, ccache does not rewrite a module file whose
+  content is unchanged, so build systems don't recompile files that depend on
+  it.
+
+Intel Fortran stores a timestamp in module files. Ccache ignores it when
+hashing module files, so recompiling a module without changing its interface
+does not invalidate the cache entries of its users.
+
+The <<The depend mode,depend mode>> is not supported for Fortran and is
+disabled automatically.
 
 
 == Sharing a local cache

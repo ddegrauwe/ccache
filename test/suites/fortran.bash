@@ -1,0 +1,200 @@
+# Fortran support: module files (.mod/.smod) produced by a compilation are
+# cached and restored, and module files read via USE/SUBMODULE as well as files
+# read via Fortran INCLUDE lines are part of the hash.
+
+SUITE_fortran_PROBE() {
+    FORTRAN_COMPILER="${FC:-gfortran}"
+    if ! command -v "$FORTRAN_COMPILER" >/dev/null 2>&1; then
+        echo "Fortran compiler $FORTRAN_COMPILER not found"
+    fi
+}
+
+SUITE_fortran_SETUP() {
+    FORTRAN_COMPILER="${FC:-gfortran}"
+    CCACHE_FC="$CCACHE $FORTRAN_COMPILER"
+    if [ "$DIRECT" = 1 ]; then
+        unset CCACHE_NODIRECT
+    fi
+    mkdir mods inc
+
+    cat <<'EOF' >mod_a.f90
+module a
+  implicit none
+  integer, parameter :: na = 3 ! The answer.
+contains
+  subroutine hello()
+    print *, 'hello', na
+  end subroutine
+end module a
+EOF
+
+    cat <<'EOF' >main.F90
+program main
+#ifdef WITH_A
+  use a, only: &
+     hello
+#endif
+  use, intrinsic :: iso_fortran_env
+  implicit none
+  include 'consts.inc'
+  call hello()
+end program
+EOF
+
+    cat <<'EOF' >inc/consts.inc
+  integer, parameter :: n = 1
+EOF
+
+    cat <<'EOF' >parent.f90
+module par
+  interface
+    module subroutine sub1()
+    end subroutine
+  end interface
+end module par
+EOF
+
+    cat <<'EOF' >child.f90
+submodule (par) child
+contains
+  module procedure sub1
+  end procedure
+end submodule child
+EOF
+
+    cat <<'EOF' >fixed.f
+      PROGRAM FIXED
+      USE A
+C     USE NOT_A_MODULE
+      CALL HELLO()
+      END
+EOF
+
+    backdate *.f90 *.F90 *.f inc/consts.inc
+}
+
+fortran_tests() {
+    # -------------------------------------------------------------------------
+    TEST "Module file is cached and restored"
+
+    $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
+    expect_stat cache_miss 1
+    expect_exists mods/a.mod
+    cp mods/a.mod a.mod.orig
+
+    rm mod_a.o mods/a.mod
+    $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
+    expect_stat cache_miss 1
+    expect_stat preprocessed_cache_hit $((1 - DIRECT))
+    expect_stat direct_cache_hit $DIRECT
+    expect_exists mod_a.o
+    expect_equal_content mods/a.mod a.mod.orig
+
+    # -------------------------------------------------------------------------
+    TEST "Up-to-date module file is not rewritten on a hit"
+
+    $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
+    backdate mods/a.mod
+    touch reference
+
+    $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
+    expect_stat cache_miss 1
+    if [ ! mods/a.mod -ot reference ]; then
+        test_failed "mods/a.mod was rewritten"
+    fi
+
+    # -------------------------------------------------------------------------
+    TEST "Change of used module invalidates the result"
+
+    $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
+    $CCACHE_FC -c -DWITH_A -Jmods -Iinc main.F90 -o main.o
+    expect_stat cache_miss 2
+
+    $CCACHE_FC -c -DWITH_A -Jmods -Iinc main.F90 -o main.o
+    expect_stat cache_miss 2
+
+    sed_in_place 's/na = 3/na = 4/' mod_a.f90
+    backdate mod_a.f90
+    $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
+    expect_stat cache_miss 3
+
+    $CCACHE_FC -c -DWITH_A -Jmods -Iinc main.F90 -o main.o
+    expect_stat cache_miss 4
+
+    # -------------------------------------------------------------------------
+    TEST "Comment change in module source keeps users cached"
+
+    $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
+    $CCACHE_FC -c -DWITH_A -Jmods -Iinc main.F90 -o main.o
+    expect_stat cache_miss 2
+
+    sed_in_place 's/The answer/Still the answer/' mod_a.f90
+    backdate mod_a.f90
+    $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
+    expect_stat cache_miss 3
+
+    $CCACHE_FC -c -DWITH_A -Jmods -Iinc main.F90 -o main.o
+    expect_stat cache_miss 3
+
+    # -------------------------------------------------------------------------
+    TEST "Change of Fortran INCLUDE file invalidates the result"
+
+    $CCACHE_FC -c -Iinc main.F90 -o main.o
+    expect_stat cache_miss 1
+
+    $CCACHE_FC -c -Iinc main.F90 -o main.o
+    expect_stat cache_miss 1
+
+    echo '  integer, parameter :: m = 2' >>inc/consts.inc
+    backdate inc/consts.inc
+    $CCACHE_FC -c -Iinc main.F90 -o main.o
+    expect_stat cache_miss 2
+
+    # -------------------------------------------------------------------------
+    TEST "USE inside inactive #ifdef is ignored"
+
+    # No a.mod exists, but the USE statement is not active.
+    $CCACHE_FC -c -Jmods -Iinc main.F90 -o main.o
+    expect_stat cache_miss 1
+    expect_stat could_not_find_fortran_dependency 0
+
+    # -------------------------------------------------------------------------
+    TEST "Missing module is uncacheable"
+
+    $CCACHE_FC -c -DWITH_A -Jmods -Iinc main.F90 -o main.o 2>/dev/null
+    expect_stat could_not_find_fortran_dependency 1
+    expect_stat cache_miss 0
+
+    # -------------------------------------------------------------------------
+    TEST "Submodule file is cached and restored"
+
+    $CCACHE_FC -c -Jmods parent.f90 -o parent.o
+    $CCACHE_FC -c -Jmods child.f90 -o child.o
+    expect_stat cache_miss 2
+    expect_exists "mods/par@child.smod"
+    cp "mods/par@child.smod" child.smod.orig
+
+    rm "mods/par@child.smod" child.o
+    $CCACHE_FC -c -Jmods child.f90 -o child.o
+    expect_stat cache_miss 2
+    expect_equal_content "mods/par@child.smod" child.smod.orig
+
+    # -------------------------------------------------------------------------
+    TEST "Fixed form source"
+
+    $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
+    $CCACHE_FC -c -Jmods fixed.f -o fixed.o
+    expect_stat cache_miss 2
+    expect_stat could_not_find_fortran_dependency 0
+
+    $CCACHE_FC -c -Jmods fixed.f -o fixed.o
+    expect_stat cache_miss 2
+}
+
+SUITE_fortran() {
+    DIRECT=0
+    fortran_tests
+
+    DIRECT=1
+    fortran_tests
+}

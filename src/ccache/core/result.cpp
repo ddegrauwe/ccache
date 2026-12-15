@@ -163,9 +163,29 @@ file_type_to_string(FileType type)
 
   case FileType::sarif:
     return ".sarif";
+
+  case FileType::fortran_module_list:
+    return "<fortran-module-list>";
+
+  case FileType::fortran_module:
+    return ".mod";
   }
 
   return k_unknown_file_type;
+}
+
+std::vector<std::string>
+parse_fortran_module_list(std::string_view data)
+{
+  std::vector<std::string> names;
+  for (const auto name : util::split_into_views(data, "\n")) {
+    if (name == "." || name == ".."
+        || name.find_first_of("/\\") != std::string_view::npos) {
+      throw core::Error(FMT("Invalid Fortran module file name: {}", name));
+    }
+    names.emplace_back(name);
+  }
+  return names;
 }
 
 fs::path

@@ -20,6 +20,7 @@
 
 #include <ccache/core/exceptions.hpp>
 #include <ccache/util/bytes.hpp>
+#include <ccache/util/conversion.hpp>
 #include <ccache/util/direntry.hpp>
 #include <ccache/util/expected.hpp>
 #include <ccache/util/file.hpp>
@@ -52,6 +53,20 @@ ResultExtractor::on_embedded_file(uint8_t /*file_number*/,
                                   result::FileType file_type,
                                   std::span<const uint8_t> data)
 {
+  if (file_type == result::FileType::fortran_module_list) {
+    m_fortran_module_names =
+      result::parse_fortran_module_list(util::to_string_view(data));
+    m_next_fortran_module = 0;
+  } else if (file_type == result::FileType::fortran_module
+             && m_next_fortran_module < m_fortran_module_names.size()) {
+    // Extract module files with their real names.
+    const auto dest_path =
+      m_output_directory / m_fortran_module_names[m_next_fortran_module++];
+    util::throw_on_error<Error>(util::write_file(dest_path, data),
+                                FMT("Failed to write to {}: ", dest_path));
+    return;
+  }
+
   std::string suffix = result::file_type_to_string(file_type);
   if (suffix == result::k_unknown_file_type) {
     suffix =

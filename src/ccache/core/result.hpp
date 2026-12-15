@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -100,9 +101,22 @@ enum class FileType : UnderlyingFileTypeInt {
   // sarif output files produced by MSVC /experimental:log or GCC
   // -fdiagnostics-{add,set}-output=sarif:file=...
   sarif = 14,
+
+  // Newline-separated list of Fortran module file names (e.g. "foo.mod"),
+  // stored before the fortran_module entries. The n:th fortran_module entry
+  // gets the n:th name.
+  fortran_module_list = 15,
+
+  // Fortran module file (.mod/.smod) written to the module directory given by
+  // -J or -module.
+  fortran_module = 16,
 };
 
 const char* file_type_to_string(FileType type);
+
+// Parse the data of a fortran_module_list entry. Throws core::Error if a name
+// is not a plain file name.
+std::vector<std::string> parse_fortran_module_list(std::string_view data);
 
 std::filesystem::path gcno_file_in_mangled_form(const Context& ctx);
 std::filesystem::path gcno_file_in_unmangled_form(const Context& ctx);

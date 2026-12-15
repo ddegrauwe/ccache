@@ -198,4 +198,17 @@ struct ArgsInfo
 
   // Thinlto index from -fthinlto-index=
   std::filesystem::path thinlto_index_path;
+
+  // Whether the input file is Fortran source code.
+  bool input_is_fortran = false;
+
+  // Whether the Fortran source is in fixed form.
+  bool fortran_fixed_form = false;
+
+  // Directory where the compiler writes Fortran module files, as given by -J
+  // (GFortran) or -module (Intel). Empty means the current working directory.
+  std::filesystem::path fortran_module_dir;
+
+  // Directories searched for Fortran module files and INCLUDE files (-I).
+  std::vector<std::filesystem::path> fortran_include_dirs;
 };

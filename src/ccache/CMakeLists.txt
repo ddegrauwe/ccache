@@ -7,6 +7,7 @@ set(
   context.cpp
   depfile.cpp
   execute.cpp
+  fortran.cpp
   hash.cpp
   hashutil.cpp
   language.cpp

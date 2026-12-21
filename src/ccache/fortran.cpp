@@ -509,7 +509,7 @@ output_module_files(const ScanResult& scan_result)
 }
 
 std::vector<std::string>
-submodule_input_files(const Submodule& submodule)
+submodule_input_files(const Submodule& submodule, const ScanResult& scan_result)
 {
   // GFortran reads ancestor.smod or ancestor@parent.smod, Intel reads
   // ancestor.mod or ancestor@parent.smod. Hash everything that may be relevant.
@@ -519,6 +519,15 @@ submodule_input_files(const Submodule& submodule)
   if (!submodule.parent.empty()) {
     result.push_back(submodule.ancestor + "@" + submodule.parent + ".smod");
   }
+
+  // Files written by this compilation itself are not inputs: they don't exist
+  // yet in a fresh build, and in an existing build they are stale outputs.
+  const auto outputs = output_module_files(scan_result);
+  std::erase_if(result, [&](const std::string& name) {
+    return std::any_of(outputs.begin(), outputs.end(), [&](const auto& output) {
+      return output.first == name;
+    });
+  });
   return result;
 }
 

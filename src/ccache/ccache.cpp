@@ -867,8 +867,15 @@ hash_fortran_dependencies(Context& ctx, Hash& hash)
   }
 
   for (const auto& submodule : scan_result.submodules) {
+    const auto input_files =
+      fortran::submodule_input_files(submodule, scan_result);
+    if (input_files.empty()) {
+      LOG("Fortran submodule {} has its ancestor in the same source",
+          submodule.name);
+      continue;
+    }
     bool found = false;
-    for (const auto& name : fortran::submodule_input_files(submodule)) {
+    for (const auto& name : input_files) {
       for (const auto& dir : module_dirs) {
         const auto path = join_dir(dir, name);
         if (DirEntry(path).is_regular_file()) {

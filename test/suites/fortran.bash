@@ -62,6 +62,48 @@ contains
 end submodule child
 EOF
 
+    cat <<'EOF' >mod_sub.f90
+module ms
+  implicit none
+  interface
+    module subroutine ms_sub(x)
+      integer, intent(out) :: x
+    end subroutine
+  end interface
+end module ms
+
+submodule (ms) ms_impl
+  implicit none
+  interface
+    module subroutine ms_helper(x)
+      integer, intent(out) :: x
+    end subroutine
+  end interface
+contains
+  module procedure ms_sub
+    call ms_helper(x)
+  end procedure
+end submodule ms_impl
+
+submodule (ms:ms_impl) ms_deep
+  implicit none
+contains
+  module procedure ms_helper
+    x = 42
+  end procedure
+end submodule ms_deep
+EOF
+
+    cat <<'EOF' >use_ms.f90
+program use_ms
+  use ms
+  implicit none
+  integer :: x
+  call ms_sub(x)
+  print *, x
+end program
+EOF
+
     cat <<'EOF' >fixed.f
       PROGRAM FIXED
       USE A
@@ -178,6 +220,38 @@ fortran_tests() {
     $CCACHE_FC -c -Jmods child.f90 -o child.o
     expect_stat cache_miss 2
     expect_equal_content "mods/par@child.smod" child.smod.orig
+
+    # -------------------------------------------------------------------------
+    TEST "Module and submodule in the same source file"
+
+    $CCACHE_FC -c -Jmods mod_sub.f90 -o mod_sub.o
+    expect_stat could_not_find_fortran_dependency 0
+    expect_stat cache_miss 1
+    expect_exists mods/ms.mod
+    expect_exists "mods/ms@ms_impl.smod"
+    expect_exists "mods/ms@ms_deep.smod"
+    mkdir mods.orig
+    cp mods/* mods.orig/
+
+    # Module files written by the source itself are not inputs, so the result
+    # is also found when they are still present from the previous compilation.
+    $CCACHE_FC -c -Jmods mod_sub.f90 -o mod_sub.o
+    expect_stat cache_miss 1
+    expect_stat preprocessed_cache_hit $((1 - DIRECT))
+    expect_stat direct_cache_hit $DIRECT
+
+    rm mod_sub.o mods/*
+    $CCACHE_FC -c -Jmods mod_sub.f90 -o mod_sub.o
+    expect_stat cache_miss 1
+    expect_exists mod_sub.o
+    for f in mods.orig/*; do
+        expect_equal_content "mods/${f#mods.orig/}" "$f"
+    done
+
+    $CCACHE_FC -c -Jmods use_ms.f90 -o use_ms.o
+    $CCACHE_FC -c -Jmods use_ms.f90 -o use_ms.o
+    expect_stat could_not_find_fortran_dependency 0
+    expect_stat cache_miss 2
 
     # -------------------------------------------------------------------------
     TEST "Fixed form source"

@@ -183,10 +183,53 @@ TEST_CASE("fortran::output_module_files")
 
 TEST_CASE("fortran::submodule_input_files")
 {
-  CHECK(fortran::submodule_input_files({"par", "", "child"})
-        == Strings{"par.mod", "par.smod"});
-  CHECK(fortran::submodule_input_files({"par", "child", "grand"})
-        == Strings{"par.mod", "par.smod", "par@child.smod"});
+  const fortran::Submodule child{"par", "", "child"};
+  const fortran::Submodule grand{"par", "child", "grand"};
+
+  SUBCASE("Ancestor and parent in other sources")
+  {
+    const fortran::ScanResult scan_result;
+    CHECK(fortran::submodule_input_files(child, scan_result)
+          == Strings{"par.mod", "par.smod"});
+    CHECK(fortran::submodule_input_files(grand, scan_result)
+          == Strings{"par.mod", "par.smod", "par@child.smod"});
+  }
+
+  SUBCASE("Ancestor module in the same source")
+  {
+    fortran::ScanResult scan_result;
+    scan_result.defined_modules = {"par"};
+    scan_result.submodules = {child};
+    CHECK(fortran::submodule_input_files(child, scan_result).empty());
+  }
+
+  SUBCASE("Parent submodule in the same source")
+  {
+    fortran::ScanResult scan_result;
+    scan_result.submodules = {child, grand};
+    CHECK(fortran::submodule_input_files(child, scan_result)
+          == Strings{"par.mod", "par.smod"});
+    CHECK(fortran::submodule_input_files(grand, scan_result)
+          == Strings{"par.mod", "par.smod"});
+  }
+
+  SUBCASE("Module, submodule and nested submodule in the same source")
+  {
+    fortran::ScanResult scan_result;
+    scan_result.defined_modules = {"par"};
+    scan_result.submodules = {child, grand};
+    CHECK(fortran::submodule_input_files(child, scan_result).empty());
+    CHECK(fortran::submodule_input_files(grand, scan_result).empty());
+  }
+
+  SUBCASE("Unrelated module in the same source")
+  {
+    fortran::ScanResult scan_result;
+    scan_result.defined_modules = {"other"};
+    scan_result.submodules = {child};
+    CHECK(fortran::submodule_input_files(child, scan_result)
+          == Strings{"par.mod", "par.smod"});
+  }
 }
 
 TEST_CASE("fortran::normalize_module_data")

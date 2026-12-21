@@ -99,8 +99,12 @@ bool is_module_file(const std::filesystem::path& path);
 std::vector<std::pair<std::string, bool>>
 output_module_files(const ScanResult& scan_result);
 
-// Module file names that may be read when compiling `submodule`.
-std::vector<std::string> submodule_input_files(const Submodule& submodule);
+// Module file names that may be read when compiling `submodule`, excluding
+// those produced by the same compilation (i.e. when the ancestor module or the
+// parent submodule is defined in the same source, described by `scan_result`).
+// An empty result means that all ancestor files come from the source itself.
+std::vector<std::string> submodule_input_files(const Submodule& submodule,
+                                               const ScanResult& scan_result);
 
 // Zero out parts of the module file content that vary between otherwise
 // identical compilations (Intel Fortran stores a timestamp in the header).

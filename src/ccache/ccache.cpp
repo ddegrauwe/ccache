@@ -803,6 +803,27 @@ join_dir(const fs::path& dir, std::string_view name)
   return dir.empty() || dir == "." ? fs::path(name) : dir / name;
 }
 
+// Make a path of a Fortran dependency (or a directory to search for one)
+// relative to the current working directory if it is below base_dir, like
+// other paths that are part of the hash, and normalize it so that the same
+// file reached via different spellings is only considered once.
+static fs::path
+fortran_dependency_path(const Context& ctx, const fs::path& path)
+{
+  const auto result =
+    util::lexically_normal(core::make_relative_path(ctx, path));
+  return result.empty() ? fs::path(".") : result;
+}
+
+// Add `path` to `paths` unless already present.
+static void
+add_unique_path(std::vector<fs::path>& paths, const fs::path& path)
+{
+  if (std::find(paths.begin(), paths.end(), path) == paths.end()) {
+    paths.push_back(path);
+  }
+}
+
 // Directories searched for Fortran module files, in the order the compilers
 // search them. All existing candidates are hashed since the exact search order
 // differs between compilers.
@@ -811,9 +832,7 @@ fortran_module_search_dirs(const Context& ctx)
 {
   std::vector<fs::path> dirs;
   const auto add = [&](const fs::path& dir) {
-    if (std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) {
-      dirs.push_back(dir);
-    }
+    add_unique_path(dirs, fortran_dependency_path(ctx, dir));
   };
   add(ctx.args_info.fortran_module_dir.empty()
         ? fs::path(".")
@@ -894,17 +913,22 @@ hash_fortran_dependencies(Context& ctx, Hash& hash)
   for (const auto& include : scan_result.includes) {
     const fs::path name = include.name;
     std::vector<fs::path> candidates;
+    const auto add = [&](const fs::path& path) {
+      add_unique_path(candidates, fortran_dependency_path(ctx, path));
+    };
     if (name.is_absolute()) {
-      candidates.push_back(name);
+      add(name);
     } else {
       // The directory of the file containing the INCLUDE line is searched
-      // first, then the -I directories.
+      // first, then the -I directories. The former comes from preprocessor
+      // line markers and is typically absolute, so it must be made relative to
+      // base_dir like the latter.
       const fs::path from = include.from_file.empty()
                               ? ctx.args_info.input_file
                               : fs::path(include.from_file);
-      candidates.push_back(join_dir(from.parent_path(), include.name));
+      add(join_dir(from.parent_path(), include.name));
       for (const auto& dir : ctx.args_info.fortran_include_dirs) {
-        candidates.push_back(join_dir(dir, include.name));
+        add(join_dir(dir, include.name));
       }
     }
     bool found = false;

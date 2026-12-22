@@ -254,6 +254,50 @@ fortran_tests() {
     expect_stat cache_miss 2
 
     # -------------------------------------------------------------------------
+    TEST "INCLUDE file next to the source is hashed relative to base_dir"
+
+    # The directory of the source file comes from the (absolute) preprocessor
+    # line markers, but must not make the result depend on the location of the
+    # tree.
+    mkdir -p dir1/src dir1/build
+    cat <<'EOF' >dir1/src/inc_user.F90
+program inc_user
+  implicit none
+  include 'local.inc'
+  print *, nloc
+end program
+EOF
+    echo '  integer, parameter :: nloc = 7' >dir1/src/local.inc
+    backdate dir1/src/inc_user.F90 dir1/src/local.inc
+    cp -pr dir1 dir2
+
+    # Like CMake's Ninja generator: preprocess with absolute paths outside of
+    # ccache, then compile the preprocessed file via ccache.
+    fortran_compile_pp() {
+        local top="$(dirname "$PWD")"
+        $FORTRAN_COMPILER -cpp -E -I"$top/src" "$top/src/inc_user.F90" -o inc_user.F90-pp.f90
+        backdate inc_user.F90-pp.f90
+        CCACHE_BASEDIR="$top" $CCACHE_FC -I"$top/src" -fpreprocessed -c inc_user.F90-pp.f90 -o inc_user.o
+    }
+
+    cd dir1/build
+    fortran_compile_pp
+    expect_stat could_not_find_fortran_dependency 0
+    expect_stat cache_miss 1
+    cd ../../dir2/build
+    fortran_compile_pp
+    expect_stat cache_miss 1
+    # The absolute line markers in the preprocessed file prevent a direct mode
+    # hit, but the preprocessor mode (which rewrites them) must hit.
+    expect_stat preprocessed_cache_hit 1
+
+    echo '  integer, parameter :: nloc = 8' >../src/local.inc
+    backdate ../src/local.inc
+    fortran_compile_pp
+    expect_stat cache_miss 2
+    cd ../..
+
+    # -------------------------------------------------------------------------
     TEST "Fixed form source"
 
     $CCACHE_FC -c -Jmods mod_a.f90 -o mod_a.o
